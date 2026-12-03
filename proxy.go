@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -842,7 +843,7 @@ func (rp *reverseProxy) getUser(name string, password string) (found bool, u *us
 	u = rp.users[name]
 	switch {
 	case u != nil:
-		found = (u.password == password)
+		found = subtle.ConstantTimeCompare([]byte(u.password), []byte(password)) == 1
 		// existence of c and cu for toCluster is guaranteed by applyConfig
 		c = rp.clusters[u.toCluster]
 		cu = c.users[u.toUser]
