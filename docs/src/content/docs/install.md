@@ -68,6 +68,8 @@ Example:
 docker run -d -v $(PWD)/config.yml:/opt/config.yml -p 9090:9090 chproxy-test -config /opt/config.yml
 ```
 
+The image runs `chproxy` as the unprivileged user `65532`. The files mounted into the container (config, certificates) must be readable by this user, and the cache and autocert directories must be writable by it. Outside Docker (Kubernetes for example), listening on a port below 1024 may need the `NET_BIND_SERVICE` capability or the `net.ipv4.ip_unprivileged_port_start` sysctl.
+
 ### systemd service
 
 Example systemd service configuration:

@@ -9,5 +9,9 @@ COPY chproxy /
 
 EXPOSE 9090
 
+# An unprivileged user: the mounted config and certificates must be readable by it,
+# and the cache and autocert directories writable.
+USER 65532:65532
+
 ENTRYPOINT ["/chproxy"]
 CMD [ "--help" ]
