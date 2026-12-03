@@ -220,8 +220,10 @@ func executeWithRetry(
 	if maxRetry > 0 {
 		body, err = readAndRestoreRequestBody(req)
 		if err != nil {
-			since := time.Since(startTime).Seconds()
-			return since, err
+			// The caller takes any returned error for one of ctx and panics on another, so the client is answered here.
+			respondWith(rw, fmt.Errorf("%s: cannot read request body: %w", s, err), http.StatusBadRequest)
+			srw.SetStatusCode(http.StatusBadRequest)
+			return time.Since(startTime).Seconds(), nil
 		}
 	}
 

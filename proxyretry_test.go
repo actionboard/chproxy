@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/contentsquare/chproxy/internal/topology"
@@ -186,6 +187,22 @@ func (mhs *mockHosts) mockReverseProxy(rw http.ResponseWriter, req *http.Request
 	assert.Equal(mhs.t, mhs.b, string(b))
 
 	mhs.hst = append(mhs.hst, req.URL.Host)
+}
+
+// A request body that cannot be read, for example of a client that went away, used to panic.
+func TestExecuteWithRetryUnreadableBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:8080", iotest.ErrReader(io.ErrUnexpectedEOF))
+	s := newMockScope([]string{"localhost:8080"})
+	srw := mockStatRW(s)
+	mrw := &mockResponseWriterWithCode{ResponseWriter: httptest.NewRecorder()}
+
+	_, err := executeWithRetry(context.Background(), s, 1, func(http.ResponseWriter, *http.Request) {
+		t.Error("the request must not be proxied")
+	}, mrw, srw, req, func(float64) {}, func(prometheus.Labels) {})
+
+	assert.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, mrw.statusCode)
+	assert.Equal(t, http.StatusBadRequest, srw.statusCode)
 }
 
 func newRequest(host, body string) *http.Request {
