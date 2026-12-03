@@ -352,12 +352,7 @@ type TLS struct {
 // BuildTLSConfig builds tls.Config from TLS configuration.
 func (c *TLS) BuildTLSConfig(acm *autocert.Manager) (*tls.Config, error) {
 	tlsCfg := tls.Config{
-		PreferServerCipherSuites: true,
-		MinVersion:               tls.VersionTLS12,
-		CurvePreferences: []tls.CurveID{
-			tls.CurveP256,
-			tls.X25519,
-		},
+		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: c.InsecureSkipVerify, // nolint: gosec
 	}
 	if len(c.KeyFile) > 0 && len(c.CertFile) > 0 {
