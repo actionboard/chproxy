@@ -117,6 +117,12 @@ func (rp *reverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		ResponseWriter: rw,
 		bytesWritten:   responseBodyBytes.With(s.labels),
 	}
+	if s.user.allowCORS {
+		srw.corsOrigin = req.Header.Get("Origin")
+		if len(srw.corsOrigin) == 0 {
+			srw.corsOrigin = "*"
+		}
+	}
 
 	req, origParams := s.decorateRequest(req)
 
@@ -143,13 +149,8 @@ func (rp *reverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		rp.proxyRequest(s, srw, srw, req)
 	}
 
-	if s.user.allowCORS {
-		origin := req.Header.Get("Origin")
-		if len(origin) == 0 {
-			origin = "*"
-		}
-		rw.Header().Set("Access-Control-Allow-Origin", origin)
-	}
+	// Responses without a body have no header written yet.
+	srw.writeHeader()
 
 	// It is safe calling getQuerySnippet here, since the request
 	// has been already read in proxyRequest or serveFromCache.

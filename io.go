@@ -41,6 +41,11 @@ type statResponseWriter struct {
 	// the original ResponseWriter
 	wroteHeader bool
 
+	// corsOrigin is sent as Access-Control-Allow-Origin if not empty.
+	// It replaces the one of the proxied response, so it is set only
+	// when the header is written.
+	corsOrigin string
+
 	bytesWritten prometheus.Counter
 }
 
@@ -96,14 +101,23 @@ func (rw *statResponseWriter) StatusCode() int {
 	return rw.statusCode
 }
 
-func (rw *statResponseWriter) Write(b []byte) (int, error) {
+// writeHeader sends the header with the cached status code, unless it is already sent.
+func (rw *statResponseWriter) writeHeader() {
+	if rw.wroteHeader {
+		return
+	}
 	if rw.statusCode == 0 {
 		rw.statusCode = http.StatusOK
 	}
-	if !rw.wroteHeader {
-		rw.ResponseWriter.WriteHeader(rw.statusCode)
-		rw.wroteHeader = true
+	if rw.corsOrigin != "" {
+		rw.Header().Set("Access-Control-Allow-Origin", rw.corsOrigin)
 	}
+	rw.ResponseWriter.WriteHeader(rw.statusCode)
+	rw.wroteHeader = true
+}
+
+func (rw *statResponseWriter) Write(b []byte) (int, error) {
+	rw.writeHeader()
 	n, err := rw.ResponseWriter.Write(b)
 	rw.bytesWritten.Add(float64(n))
 
