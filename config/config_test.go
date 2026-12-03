@@ -87,8 +87,9 @@ var fullConfig = Config{
 			NetworksOrGroups: []string{"office"},
 		},
 		Proxy: Proxy{
-			Enable: true,
-			Header: "CF-Connecting-IP",
+			Enable:           true,
+			Header:           "CF-Connecting-IP",
+			NetworksOrGroups: []string{"office"},
 		},
 	},
 	LogDebug: true,
@@ -516,6 +517,11 @@ func TestBadConfig(t *testing.T) {
 			"`proxy_header` cannot be set without enabling proxy settings",
 		},
 		{
+			"trusted proxies without enabling proxy settings",
+			"testdata/bad.proxy_trusted_proxies.yml",
+			"`trusted_proxies` cannot be set without enabling proxy settings",
+		},
+		{
 			"max error reason size",
 			"testdata/bad.max_error_reason_size.yml",
 			"cannot parse byte size \"-10B\": it must be positive float followed by optional units. For example, 1.5Gb, 3T",
@@ -793,6 +799,8 @@ func TestConfigString(t *testing.T) {
   proxy:
     enable: true
     header: CF-Connecting-IP
+    trusted_proxies:
+    - office
 clusters:
 - name: first cluster
   scheme: http
@@ -981,5 +989,21 @@ func TestConfigReplaceEnvVars(t *testing.T) {
 				t.Fatalf("got password %v; expected to have: %v", got, tc.expectedPassword)
 			}
 		})
+	}
+}
+
+func TestSingleAddressNetwork(t *testing.T) {
+	for addr, other := range map[string]string{
+		"10.10.0.1":   "10.10.0.2",
+		"2001:db8::1": "2001:db8::2",
+	} {
+		ipnet, err := stringToIPnet(addr)
+		if err != nil {
+			t.Fatalf("unexpected error for %q: %s", addr, err)
+		}
+		networks := Networks{ipnet}
+		if !networks.Contains(addr) || networks.Contains(other) {
+			t.Fatalf("network %s of the address %q must contain only this address", ipnet, addr)
+		}
 	}
 }

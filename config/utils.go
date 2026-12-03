@@ -15,7 +15,12 @@ func stringToIPnet(s string) (*net.IPNet, error) {
 	}
 	ip := s
 	if !strings.Contains(ip, `/`) {
-		ip += "/32"
+		// a single address: the mask covers all its bits, 32 for IPv4 and 128 for IPv6
+		if strings.Contains(ip, `:`) {
+			ip += "/128"
+		} else {
+			ip += "/32"
+		}
 	}
 	_, ipnet, err := net.ParseCIDR(ip)
 	if err != nil {

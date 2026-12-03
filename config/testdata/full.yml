@@ -175,6 +175,12 @@ server:
   proxy:
     enable: true
     header: CF-Connecting-IP
+    # Networks of the proxies in front of CHProxy. The proxy headers are parsed only
+    # for the requests coming from them, and their own addresses are never taken
+    # for the remote address.
+    # If omitted, any client is taken for a proxy and may set its own address,
+    # unless only the proxies can connect to CHProxy.
+    trusted_proxies: ["office"]
 
 # Configs for input users.
 users:

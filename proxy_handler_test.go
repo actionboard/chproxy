@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"testing"
 
@@ -8,6 +9,8 @@ import (
 )
 
 func TestProxyHandler(t *testing.T) {
+	_, proxies, _ := net.ParseCIDR("10.3.0.0/16")
+	trustedProxies := config.Networks{proxies}
 	tests := []struct {
 		name         string
 		proxy        *config.Proxy
@@ -33,7 +36,62 @@ func TestProxyHandler(t *testing.T) {
 					"X-Forwarded-For": []string{"10.0.0.1, 10.3.2.1"},
 				},
 			},
-			expectedAddr: "10.0.0.1",
+			expectedAddr: "10.3.2.1",
+		},
+		{
+			name: "proxy should not use an address that the client sent in its own header line",
+			proxy: &config.Proxy{
+				Enable: true,
+			},
+			r: &http.Request{
+				RemoteAddr: "127.0.0.1:1234",
+				Header: http.Header{
+					"X-Forwarded-For": []string{"10.0.0.1", "192.0.2.7"},
+				},
+			},
+			expectedAddr: "192.0.2.7",
+		},
+		{
+			name: "proxy should skip the trusted proxies of X-Forwarded-For",
+			proxy: &config.Proxy{
+				Enable:         true,
+				TrustedProxies: trustedProxies,
+			},
+			r: &http.Request{
+				RemoteAddr: "10.3.0.1:1234",
+				Header: http.Header{
+					"X-Forwarded-For": []string{"10.0.0.1, 192.0.2.7, 10.3.2.1, 10.3.2.2"},
+				},
+			},
+			expectedAddr: "192.0.2.7",
+		},
+		{
+			name: "proxy should use the first address if all of them are trusted proxies",
+			proxy: &config.Proxy{
+				Enable:         true,
+				TrustedProxies: trustedProxies,
+			},
+			r: &http.Request{
+				RemoteAddr: "10.3.0.1:1234",
+				Header: http.Header{
+					"X-Forwarded-For": []string{"10.3.2.1, 10.3.2.2"},
+				},
+			},
+			expectedAddr: "10.3.2.1",
+		},
+		{
+			name: "proxy should ignore the headers of a request that does not come from a trusted proxy",
+			proxy: &config.Proxy{
+				Enable:         true,
+				TrustedProxies: trustedProxies,
+			},
+			r: &http.Request{
+				RemoteAddr: "192.0.2.7:1234",
+				Header: http.Header{
+					"X-Forwarded-For": []string{"10.0.0.1"},
+				},
+			},
+			expectedAddr: "192.0.2.7:1234",
 		},
 		{
 			name: "proxy should ignore invalid IP values in the Proxy header",
@@ -59,7 +117,7 @@ func TestProxyHandler(t *testing.T) {
 					"X-Real-Ip": []string{"10.0.0.1, 10.3.2.1"},
 				},
 			},
-			expectedAddr: "10.0.0.1",
+			expectedAddr: "10.3.2.1",
 		},
 		{
 			name: "proxy should forward proxy header Forwarded if set",
@@ -72,7 +130,7 @@ func TestProxyHandler(t *testing.T) {
 					"Forwarded": []string{"for=10.0.0.1, for=10.0.0.3"},
 				},
 			},
-			expectedAddr: "10.0.0.1",
+			expectedAddr: "10.0.0.3",
 		},
 		{
 			name: "proxy should forward proxy header Forwarded if set and treat a lack of spaces as an equivalent (issue #326).",
@@ -85,7 +143,21 @@ func TestProxyHandler(t *testing.T) {
 					"Forwarded": []string{"for=10.0.0.1,for=10.0.0.3"},
 				},
 			},
-			expectedAddr: "10.0.0.1",
+			expectedAddr: "10.0.0.3",
+		},
+		{
+			name: "proxy should skip the trusted proxies of the Forwarded header",
+			proxy: &config.Proxy{
+				Enable:         true,
+				TrustedProxies: trustedProxies,
+			},
+			r: &http.Request{
+				RemoteAddr: "10.3.0.1:1234",
+				Header: http.Header{
+					"Forwarded": []string{"for=10.0.0.1;proto=http, for=192.0.2.7;by=10.3.2.1, for=10.3.2.1"},
+				},
+			},
+			expectedAddr: "192.0.2.7",
 		},
 		{
 			name: "proxy should properly parse Forwarded header",

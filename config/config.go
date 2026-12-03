@@ -512,6 +512,14 @@ type Proxy struct {
 	// will be ignored.
 	Header string `yaml:"header,omitempty"`
 
+	NetworksOrGroups NetworksOrGroups `yaml:"trusted_proxies,omitempty"`
+
+	// TrustedProxies lists the networks of the proxies in front of CHProxy.
+	// The proxy headers are parsed only if the request comes from one of them, and their
+	// own addresses are never taken for the remote address.
+	// If omitted, any client is taken for a proxy.
+	TrustedProxies Networks `yaml:"-"`
+
 	// Catches all undefined fields and must be empty after parsing.
 	XXX map[string]interface{} `yaml:",inline"`
 }
@@ -525,6 +533,10 @@ func (c *Proxy) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 	if !c.Enable && c.Header != "" {
 		return fmt.Errorf("`proxy_header` cannot be set without enabling proxy settings")
+	}
+
+	if !c.Enable && len(c.NetworksOrGroups) > 0 {
+		return fmt.Errorf("`trusted_proxies` cannot be set without enabling proxy settings")
 	}
 
 	return checkOverflow(c.XXX, "proxy")
@@ -1165,13 +1177,7 @@ func LoadFile(filename string) (*Config, error) {
 		}
 		cfg.networkReg[ng.Name] = ng.Networks
 	}
-	if cfg.Server.HTTP.AllowedNetworks, err = cfg.groupToNetwork(cfg.Server.HTTP.NetworksOrGroups); err != nil {
-		return nil, err
-	}
-	if cfg.Server.HTTPS.AllowedNetworks, err = cfg.groupToNetwork(cfg.Server.HTTPS.NetworksOrGroups); err != nil {
-		return nil, err
-	}
-	if cfg.Server.Metrics.AllowedNetworks, err = cfg.groupToNetwork(cfg.Server.Metrics.NetworksOrGroups); err != nil {
+	if err := cfg.resolveServerNetworks(); err != nil {
 		return nil, err
 	}
 
@@ -1183,6 +1189,21 @@ func LoadFile(filename string) (*Config, error) {
 		return nil, fmt.Errorf("security breach: %w\nSet option `hack_me_please=true` to disable security errors", err)
 	}
 	return cfg, nil
+}
+
+// resolveServerNetworks sets the networks of the server from their network groups and addresses.
+func (c *Config) resolveServerNetworks() (err error) {
+	if c.Server.HTTP.AllowedNetworks, err = c.groupToNetwork(c.Server.HTTP.NetworksOrGroups); err != nil {
+		return err
+	}
+	if c.Server.HTTPS.AllowedNetworks, err = c.groupToNetwork(c.Server.HTTPS.NetworksOrGroups); err != nil {
+		return err
+	}
+	if c.Server.Metrics.AllowedNetworks, err = c.groupToNetwork(c.Server.Metrics.NetworksOrGroups); err != nil {
+		return err
+	}
+	c.Server.Proxy.TrustedProxies, err = c.groupToNetwork(c.Server.Proxy.NetworksOrGroups)
+	return err
 }
 
 var envVarRegex = regexp.MustCompile(`\${([a-zA-Z_][a-zA-Z0-9_]*)}`)
