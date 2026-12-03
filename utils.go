@@ -5,10 +5,10 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -157,14 +157,32 @@ func getFullQuery(req *http.Request) ([]byte, error) {
 	return result.Bytes(), nil
 }
 
+// maxCachedQuerySize is the max size of a query that may be served from the cache, compressed
+// or not, since chproxy holds it in memory. ClickHouse itself rejects the queries above its
+// max_query_size, which is 256KiB by default.
+// shortcut: a constant, make it a cache setting if bigger queries must be cached.
+const maxCachedQuerySize = 4 << 20
+
+// errQueryTooBig is returned for a query above maxCachedQuerySize. Its request must be proxied as is.
+var errQueryTooBig = errors.New("query is too big to be cached")
+
+// getFullQueryFromBody returns the query of the req body, which is left ready to be read again.
 func getFullQueryFromBody(req *http.Request) ([]byte, error) {
 	if req.Body == nil {
 		return nil, nil
 	}
 
-	data, err := io.ReadAll(req.Body)
+	data, err := io.ReadAll(io.LimitReader(req.Body, maxCachedQuerySize+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxCachedQuerySize {
+		// the rest of the body is left unread
+		req.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(data), req.Body), req.Body}
+		return nil, errQueryTooBig
 	}
 	// restore body for further reading
 	req.Body = io.NopCloser(bytes.NewBuffer(data))
@@ -173,9 +191,10 @@ func getFullQueryFromBody(req *http.Request) ([]byte, error) {
 		return data, nil
 	}
 	br := bytes.NewReader(data)
-	// shortcut: the full query has no size limit, so a user with a cache can fill the memory
-	// with a huge or highly compressed body; add a max query size setting to cap it.
-	b, err := u.decompress(br, math.MaxInt64)
+	b, err := u.decompress(br, maxCachedQuerySize+1)
+	if errors.Is(err, chdecompressor.ErrBlockTooBig) || len(b) > maxCachedQuerySize {
+		return nil, errQueryTooBig
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot uncompress query: %w", err)
 	}

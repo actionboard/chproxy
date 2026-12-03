@@ -188,6 +188,10 @@ func shouldRespondFromCache(s *scope, origParams url.Values, req *http.Request) 
 	}
 
 	q, err := getFullQuery(req)
+	if errors.Is(err, errQueryTooBig) {
+		log.Debugf("%s: %s", s, err)
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: cannot read query: %w", s, err)
 	}

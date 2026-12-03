@@ -12,6 +12,9 @@ import (
 // MaxBlockSize is the largest block ClickHouse itself accepts (DBMS_MAX_COMPRESSED_SIZE).
 const MaxBlockSize = 1 << 30
 
+// ErrBlockTooBig is returned for a block above the max block size of the Reader.
+var ErrBlockTooBig = errors.New("block is too big")
+
 // headerSize is the size of the block header, which is counted in the compressed size.
 const headerSize = 9
 
@@ -94,11 +97,14 @@ func (r *Reader) readNextBlock() error {
 
 // readBlock checks the sizes declared by the block header and reads the compressed block.
 func (r *Reader) readBlock(compressedSize, decompressedSize uint32) ([]byte, error) {
-	if compressedSize < headerSize || compressedSize-headerSize > r.maxBlockSize || decompressedSize > r.maxBlockSize {
-		return nil, fmt.Errorf("invalid sizes: compressed %d, decompressed %d, max block size %d",
-			compressedSize, decompressedSize, r.maxBlockSize)
+	if compressedSize < headerSize {
+		return nil, fmt.Errorf("invalid compressed size %d", compressedSize)
 	}
 	compressedSize -= headerSize
+	if compressedSize > r.maxBlockSize || decompressedSize > r.maxBlockSize {
+		return nil, fmt.Errorf("%w: compressed size %d, decompressed size %d, max block size %d",
+			ErrBlockTooBig, compressedSize, decompressedSize, r.maxBlockSize)
+	}
 
 	// The block grows with the data received instead of being allocated upfront,
 	// since the stream may be shorter than declared.
@@ -126,13 +132,7 @@ func (r *Reader) decompressBlock(block []byte, compressionType byte, decompresse
 			return fmt.Errorf("cannot decompress lz4 block: %w", err)
 		}
 	case zstdType:
-		if r.zstd == nil {
-			r.zstd, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(uint64(r.maxBlockSize)))
-			if err != nil {
-				return fmt.Errorf("cannot create zstd decoder: %w", err)
-			}
-		}
-		r.data, err = r.zstd.DecodeAll(block, nil)
+		r.data, err = r.decodeZstd(block)
 		if err != nil {
 			return fmt.Errorf("cannot decompress zstd block: %w", err)
 		}
@@ -141,6 +141,21 @@ func (r *Reader) decompressBlock(block []byte, compressionType byte, decompresse
 	}
 
 	return nil
+}
+
+func (r *Reader) decodeZstd(block []byte) ([]byte, error) {
+	if r.zstd == nil {
+		var err error
+		r.zstd, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(uint64(r.maxBlockSize)))
+		if err != nil {
+			return nil, fmt.Errorf("cannot create zstd decoder: %w", err)
+		}
+	}
+	data, err := r.zstd.DecodeAll(block, nil)
+	if errors.Is(err, zstd.ErrDecoderSizeExceeded) {
+		err = ErrBlockTooBig
+	}
+	return data, err
 }
 
 const (

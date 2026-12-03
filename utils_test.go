@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"github.com/stretchr/testify/assert"
+	"io"
 	"net/http"
 	"net/url"
 	"testing"
@@ -160,6 +161,36 @@ func TestGetQuerySnippetIsLimited(t *testing.T) {
 	req, err = http.NewRequest("POST", "http://127.0.0.1:9090?decompress=1", bytes.NewBufferString(block))
 	assert.NoError(t, err)
 	assert.Equal(t, block, getQuerySnippet(req))
+}
+
+// A query above the limit is not read to the end, nor decompressed: its request is proxied as is.
+func TestGetFullQueryTooBig(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), maxCachedQuerySize+10)
+	req, err := http.NewRequest("POST", "http://127.0.0.1:9090", bytes.NewReader(body))
+	assert.NoError(t, err)
+	_, err = getFullQuery(req)
+	assert.ErrorIs(t, err, errQueryTooBig)
+	left, err := io.ReadAll(req.Body)
+	assert.NoError(t, err)
+	assert.True(t, bytes.Equal(body, left), "the body must be left as it was")
+
+	var gzipped bytes.Buffer
+	zw := gzip.NewWriter(&gzipped)
+	_, err = zw.Write(body)
+	assert.NoError(t, err)
+	zw.Close()
+	req, err = http.NewRequest("POST", "http://127.0.0.1:9090", &gzipped)
+	assert.NoError(t, err)
+	req.Header.Set("Content-Encoding", "gzip")
+	_, err = getFullQuery(req)
+	assert.ErrorIs(t, err, errQueryTooBig)
+
+	// a clickhouse block that claims 1GiB of decompressed data
+	block := "0123456789abcdef\x90\x0b\x00\x00\x00\x00\x00\x00\x40\x10\n"
+	req, err = http.NewRequest("POST", "http://127.0.0.1:9090?decompress=1", bytes.NewBufferString(block))
+	assert.NoError(t, err)
+	_, err = getFullQuery(req)
+	assert.ErrorIs(t, err, errQueryTooBig)
 }
 
 func TestGetFullQueryGzipped(t *testing.T) {

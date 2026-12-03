@@ -421,6 +421,44 @@ func TestReverseProxy_GzippedErrorReachesAwaitingQueriesAsText(t *testing.T) {
 	assert.Contains(t, b, failedTransactionPrefix+" "+gzippedErrorResponse)
 }
 
+// proxyTo returns a proxy of cfg that sends the requests to upstream.
+func proxyTo(t *testing.T, cfg *config.Config, upstream http.HandlerFunc) *reverseProxy {
+	t.Helper()
+	server := httptest.NewServer(upstream)
+	t.Cleanup(server.Close)
+
+	c := *cfg
+	c.Clusters = append([]config.Cluster{}, cfg.Clusters...)
+	c.Clusters[0].Nodes = []string{strings.TrimPrefix(server.URL, "http://")}
+	p, err := newConfiguredProxy(&c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(p.reloadSignal)
+		p.reloadWG.Wait()
+	})
+	return p
+}
+
+func TestReverseProxy_QueryTooBigForCacheIsProxiedAsIs(t *testing.T) {
+	var received atomic.Int64
+	p := proxyTo(t, goodCfgWithCache, func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		received.Store(n)
+		fmt.Fprintln(w, okResponse)
+	})
+
+	query := bytes.Repeat([]byte("SELECT 1 "), maxCachedQuerySize/9+1)
+	for range 2 {
+		resp := makeCustomRequest(p, httptest.NewRequest(http.MethodPost, fakeServer.URL, bytes.NewReader(query)))
+		resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("X-Cache"), "the query must not go through the cache")
+		assert.EqualValues(t, len(query), received.Load(), "ClickHouse must get the whole query")
+	}
+}
+
 func compareTransactionFailReason(t *testing.T, p *reverseProxy, user config.ClusterUser, query string, failReason string) {
 	transactionKey := cache.NewKey([]byte(query), url.Values{"query": []string{query}}, "", 0, "", calcCredentialHash(user.Name, user.Password))
 	transactionStatus, err := p.caches[fileSystemCache].TransactionRegistry.Status(transactionKey)
