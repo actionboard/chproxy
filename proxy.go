@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/contentsquare/chproxy/cache"
@@ -48,7 +49,7 @@ type reverseProxy struct {
 	hasWildcarded       bool
 	maxIdleConns        int
 	maxIdleConnsPerHost int
-	maxErrorReasonSize  int64
+	maxErrorReasonSize  atomic.Int64
 }
 
 func newReverseProxy(cfgCp *config.ConnectionPool) *reverseProxy {
@@ -464,10 +465,11 @@ func (rp *reverseProxy) serveFromCache(s *scope, srw *statResponseWriter, req *h
 		}
 
 		errReason := "unknown error reason"
-		if contentLength > rp.maxErrorReasonSize {
-			log.Infof("%s: Error reason length (%d) is greater than max error reason size (%d)", s, contentLength, rp.maxErrorReasonSize)
+		maxErrorReasonSize := rp.maxErrorReasonSize.Load()
+		if contentLength > maxErrorReasonSize {
+			log.Infof("%s: Error reason length (%d) is greater than max error reason size (%d)", s, contentLength, maxErrorReasonSize)
 		} else {
-			errString, err := errorReasonText(reader, contentEncoding, rp.maxErrorReasonSize)
+			errString, err := errorReasonText(reader, contentEncoding, maxErrorReasonSize)
 			if err != nil {
 				log.Errorf("%s failed to get error reason: %s", s, err.Error())
 			} else {
@@ -653,8 +655,6 @@ func (rp *reverseProxy) applyConfig(cfg *config.Config) error {
 		return err
 	}
 
-	rp.maxErrorReasonSize = int64(cfg.MaxErrorReasonSize)
-
 	caches := make(map[string]*cache.AsyncCache, len(cfg.Caches))
 	defer func() {
 		// caches is swapped with old caches from rp.caches
@@ -671,12 +671,13 @@ func (rp *reverseProxy) applyConfig(cfg *config.Config) error {
 	// It is set to the highest configured execution time of all users to avoid setups were users use the same cache and have configured different maxExecutionTime.
 	// This would provoke undesired behaviour of `dogpile effect`
 	transactionsTimeout := config.Duration(0)
+	hasWildcarded := false
 	for _, user := range cfg.Users {
 		if user.MaxExecutionTime > transactionsTimeout {
 			transactionsTimeout = user.MaxExecutionTime
 		}
 		if user.IsWildcarded {
-			rp.hasWildcarded = true
+			hasWildcarded = true
 		}
 	}
 
@@ -716,9 +717,11 @@ func (rp *reverseProxy) applyConfig(cfg *config.Config) error {
 	// Substitute old configs with the new configs in rp.
 	// All the currently running requests will continue with old configs,
 	// while all the new requests will use new configs.
+	rp.maxErrorReasonSize.Store(int64(cfg.MaxErrorReasonSize))
 	rp.lock.Lock()
 	rp.clusters = clusters
 	rp.users = users
+	rp.hasWildcarded = hasWildcarded
 	// Swap is needed for deferred closing of old caches.
 	// See the code above where new caches are created.
 	caches, rp.caches = rp.caches, caches
