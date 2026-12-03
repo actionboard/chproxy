@@ -963,9 +963,10 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func TestReverseProxy_ClientCloseCompletesCacheTransaction(t *testing.T) {
 	// With a grace time, identical queries await the cache transaction of the first one.
+	// The grace time is well above the wait below, so a query stuck awaiting fails the test.
 	cfg := *goodCfgWithCache
 	cfg.Caches = append([]config.Cache(nil), goodCfgWithCache.Caches...)
-	cfg.Caches[0].GraceTime = config.Duration(5 * time.Second)
+	cfg.Caches[0].GraceTime = config.Duration(30 * time.Second)
 
 	newRequest := func(query string) *http.Request {
 		return httptest.NewRequest("POST", fmt.Sprintf("%s?query=%s", fakeServer.URL, query), bytes.NewBufferString("1s"))
@@ -1023,7 +1024,8 @@ func TestReverseProxy_ClientCloseCompletesCacheTransaction(t *testing.T) {
 		select {
 		case resp := <-respB:
 			assertQueryRan(t, resp)
-		case <-time.After(5 * time.Second):
+		// The fake server sleeps 1 ms at a time: its "1s" query takes several seconds on a busy CI runner.
+		case <-time.After(15 * time.Second):
 			t.Fatalf("the second query did not end")
 		}
 	})
