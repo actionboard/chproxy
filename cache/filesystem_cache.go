@@ -114,13 +114,9 @@ func (f *fileSystemCache) Get(key *Key) (*CachedData, error) {
 		// with the fresh file during deadline.
 	}
 
-	if err != nil {
-		file.Close()
-		return nil, fmt.Errorf("failed to read file content from %q: %w", f.Name(), err)
-	}
-
 	metadata, err := decodeHeader(file)
 	if err != nil {
+		file.Close()
 		return nil, err
 	}
 
@@ -166,11 +162,12 @@ func decodeHeader(reader io.Reader) (*ContentMetadata, error) {
 
 func (f *fileSystemCache) Put(r io.Reader, contentMetadata ContentMetadata, key *Key) (time.Duration, error) {
 	fp := key.filePath(f.dir)
-	file, err := os.Create(fp)
-
+	// Cached responses are readable by chproxy only.
+	file, err := os.OpenFile(fp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("cache %q: cannot create file: %s : %w", f.Name(), key, err)
 	}
+	defer file.Close()
 
 	if err := writeHeader(file, contentMetadata.Type); err != nil {
 		fn := file.Name()
