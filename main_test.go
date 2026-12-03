@@ -102,7 +102,7 @@ func TestServe(t *testing.T) {
 				checkHeader(t, resp, "X-Cache", "MISS")
 
 				// check cached response
-				credHash, _ := calcCredentialHash("default", "qwerty")
+				credHash := calcCredentialHash("default", "qwerty")
 				key := &cache.Key{
 					Query:              []byte(q),
 					AcceptEncoding:     "gzip",
@@ -184,7 +184,7 @@ func TestServe(t *testing.T) {
 
 				checkResponse(t, resp.Body, expectedOkResp)
 
-				credHash, _ := calcCredentialHash("default", "qwerty")
+				credHash := calcCredentialHash("default", "qwerty")
 				key := &cache.Key{
 					Query:              []byte(q),
 					AcceptEncoding:     "gzip",
@@ -263,7 +263,7 @@ func TestServe(t *testing.T) {
 				resp.Body.Close()
 
 				// check cached response
-				credHash, _ := calcCredentialHash("default", "qwerty")
+				credHash := calcCredentialHash("default", "qwerty")
 				key := &cache.Key{
 					Query:              []byte(expectedQuery),
 					AcceptEncoding:     "gzip",
@@ -312,7 +312,7 @@ func TestServe(t *testing.T) {
 				resp.Body.Close()
 
 				// check cached response
-				credHash, _ := calcCredentialHash("default", "qwerty")
+				credHash := calcCredentialHash("default", "qwerty")
 				key := &cache.Key{
 					Query:              []byte(q),
 					AcceptEncoding:     "gzip",
@@ -497,7 +497,7 @@ func TestServe(t *testing.T) {
 				}
 
 				// check cached response
-				credHash, _ := calcCredentialHash("default", "")
+				credHash := calcCredentialHash("default", "")
 				key := &cache.Key{
 					Query:              []byte(q),
 					AcceptEncoding:     "gzip",

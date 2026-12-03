@@ -15,7 +15,7 @@ func TestKeyString(t *testing.T) {
 				Query:   []byte("SELECT 1 FROM system.numbers LIMIT 10"),
 				Version: 2,
 			},
-			expected: "4e3e71f4d94f34b6c8cab4888486a116",
+			expected: "9447ed46f112937ae66e01b7841ba1a2",
 		},
 		{
 			key: &Key{
@@ -23,7 +23,7 @@ func TestKeyString(t *testing.T) {
 				AcceptEncoding: "gzip",
 				Version:        2,
 			},
-			expected: "ba19aeff43f8cd4440a28f883201f342",
+			expected: "e3de7662022959c39baf0f239e9448d2",
 		},
 		{
 			key: &Key{
@@ -32,7 +32,7 @@ func TestKeyString(t *testing.T) {
 				DefaultFormat:  "JSON",
 				Version:        2,
 			},
-			expected: "341b43e5ce0ceafb3f49664d9b124618",
+			expected: "e5309f05d139a31d7b7af5c03cae1eff",
 		},
 		{
 			key: &Key{
@@ -42,7 +42,7 @@ func TestKeyString(t *testing.T) {
 				Database:       "foobar",
 				Version:        2,
 			},
-			expected: "bd864dd1d3dfec711f15830a0601a11e",
+			expected: "782638623e1268e532cec8b047d4166c",
 		},
 		{
 			key: &Key{
@@ -53,7 +53,7 @@ func TestKeyString(t *testing.T) {
 				Namespace:      "ns123",
 				Version:        2,
 			},
-			expected: "04e932bafebeeb6b4c7c07288b37db3c",
+			expected: "33bfe4769774d27e92de17092fd58212",
 		},
 		{
 			key: &Key{
@@ -65,32 +65,32 @@ func TestKeyString(t *testing.T) {
 				Namespace:      "ns123",
 				Version:        2,
 			},
-			expected: "2cd1c2db405f570c2eb61fd4a02b8f05",
+			expected: "a6b7970cd1121d693b2e4290e274924f",
 		},
 		{
 			key: &Key{
-				Query:           []byte("SELECT * FROM {table_name:Identifier} LIMIT 10"),
-				QueryParamsHash: 3825709,
-				Version:         3,
+				Query:       []byte("SELECT * FROM {table_name:Identifier} LIMIT 10"),
+				QueryParams: "param_table_name=foo",
+				Version:     3,
 			},
-			expected: "b39b64fc48f705017a4734e824c4e62a",
+			expected: "0c2865c4e12a6a52888999f57ba2d15e",
 		},
 		{
 			key: &Key{
-				Query:           []byte("SELECT * FROM {table_name:Identifier} LIMIT 10"),
-				QueryParamsHash: 3825710,
-				Version:         3,
+				Query:       []byte("SELECT * FROM {table_name:Identifier} LIMIT 10"),
+				QueryParams: "param_table_name=bar",
+				Version:     3,
 			},
-			expected: "925e7c71544fc398a97d8e49426d61e3",
+			expected: "f7beb1291575e94573f41af2f7055173",
 		},
 		{
 			key: &Key{
 				Query:              []byte("SELECT * FROM {table_name:Identifier} LIMIT 10"),
-				QueryParamsHash:    3825710,
+				QueryParams:        "param_table_name=bar",
 				Version:            3,
-				UserCredentialHash: 234324,
+				UserCredentialHash: "234324",
 			},
-			expected: "12b86ad023144c27676195e0ebce7f22",
+			expected: "fb623c7b9cde9ccba8486857e9989868",
 		},
 		{
 			key: &Key{
@@ -101,7 +101,7 @@ func TestKeyString(t *testing.T) {
 				Database:              "foobar",
 				Version:               5,
 			},
-			expected: "63faa92cb204a36ded33036ca4d429d5",
+			expected: "698024111863fd122f9339b2b565b6da",
 		},
 	}
 

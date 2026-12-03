@@ -547,15 +547,9 @@ func newCacheKey(s *scope, origParams url.Values, q []byte, req *http.Request) *
 		userParamsHash = s.user.params.key
 	}
 
-	queryParamsHash := calcQueryParamsHash(origParams)
-	credHash, err := uint32(0), error(nil)
-
+	var credHash string
 	if !s.user.cache.SharedWithAllUsers {
-		credHash, err = calcCredentialHash(s.clusterUser.name, s.clusterUser.password)
-	}
-	if err != nil {
-		log.Errorf("fail to calc hash on credentials for user %s", s.user.name)
-		credHash = 0
+		credHash = calcCredentialHash(s.clusterUser.name, s.clusterUser.password)
 	}
 
 	return cache.NewKey(
@@ -563,7 +557,7 @@ func newCacheKey(s *scope, origParams url.Values, q []byte, req *http.Request) *
 		origParams,
 		sortHeader(req.Header.Get("Accept-Encoding")),
 		userParamsHash,
-		queryParamsHash,
+		calcQueryParams(origParams),
 		credHash,
 	)
 }
@@ -628,19 +622,17 @@ func (rp *reverseProxy) completeTransaction(s *scope, statusCode int, userCache 
 	}
 }
 
-func calcQueryParamsHash(origParams url.Values) uint32 {
-	queryParams := make(map[string]string)
+// calcQueryParams returns the params of a parametrized query, sorted and escaped.
+// They go to the cache key in full: a short hash of them could collide,
+// and serve the response cached for other param values.
+func calcQueryParams(origParams url.Values) string {
+	queryParams := make(url.Values)
 	for param := range origParams {
 		if strings.HasPrefix(param, "param_") {
-			queryParams[param] = origParams.Get(param)
+			queryParams.Set(param, origParams.Get(param))
 		}
 	}
-	queryParamsHash, err := calcMapHash(queryParams)
-	if err != nil {
-		log.Errorf("fail to calc hash for params %s; %s", origParams, err)
-		return 0
-	}
-	return queryParamsHash
+	return queryParams.Encode()
 }
 
 // applyConfig applies the given cfg to reverseProxy.

@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"crypto/tls"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"math/rand"
 	"net"
@@ -423,9 +422,7 @@ func TestReverseProxy_GzippedErrorReachesAwaitingQueriesAsText(t *testing.T) {
 }
 
 func compareTransactionFailReason(t *testing.T, p *reverseProxy, user config.ClusterUser, query string, failReason string) {
-	h := fnv.New32a()
-	h.Write([]byte(user.Name + user.Password))
-	transactionKey := cache.NewKey([]byte(query), url.Values{"query": []string{query}}, "", 0, 0, h.Sum32())
+	transactionKey := cache.NewKey([]byte(query), url.Values{"query": []string{query}}, "", 0, "", calcCredentialHash(user.Name, user.Password))
 	transactionStatus, err := p.caches[fileSystemCache].TransactionRegistry.Status(transactionKey)
 	assert.Nil(t, err)
 	assert.Equal(t, failReason, transactionStatus.FailReason)
@@ -1434,60 +1431,49 @@ func (r *requestRegistry) get(key string) (bool, error) {
 	return v, nil
 }
 
-func TestCalcQueryParamsHash(t *testing.T) {
+func TestCalcQueryParams(t *testing.T) {
 	testCases := []struct {
 		name           string
 		input          url.Values
-		expectedResult uint32
+		expectedResult string
 	}{
 		{
 			"nil Value",
 			nil,
-			0,
-		},
-		{
-			"empty calcQueryParamsHash",
-			url.Values{},
-			0,
+			"",
 		},
 		{
 			"map with non param_ value",
 			url.Values{"session_id": {"foo", "bar"}},
-			0,
-		},
-		{
-			"map with only param_ value",
-			url.Values{"param_limit": {"1"}},
-			0x94a386,
-		},
-		{
-			"map with only param_ value. value affects result",
-			url.Values{"param_limit": {"2"}},
-			0x329bae01,
+			"",
 		},
 		{
 			"map with mix of param_ and non-param_ value",
 			url.Values{"param_limit": {"1"}, "session_id": {"foo", "bar"}},
-			0x94a386,
-		},
-		{
-			"map with multiple param_ values",
-			url.Values{"param_limit": {"1", "2"}, "param_table": {"foo"}},
-			0x3a8a5c31,
+			"param_limit=1",
 		},
 		{
 			"map with multiple param_ values and only first value in array affects result",
-			url.Values{"param_limit": {"1"}, "param_table": {"foo", "bar"}},
-			0x3a8a5c31,
+			url.Values{"param_table": {"foo", "bar"}, "param_limit": {"1"}},
+			"param_limit=1&param_table=foo",
+		},
+		{
+			"a value cannot pass for another param",
+			url.Values{"param_limit": {"1&param_table=foo"}},
+			"param_limit=1%26param_table%3Dfoo",
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := calcQueryParamsHash(tc.input)
-			assert.Equal(t, r, tc.expectedResult)
+			assert.Equal(t, tc.expectedResult, calcQueryParams(tc.input))
 		})
 	}
+}
+
+func TestCalcCredentialHash(t *testing.T) {
+	assert.Equal(t, calcCredentialHash("user", "pwd"), calcCredentialHash("user", "pwd"))
+	assert.NotEqual(t, calcCredentialHash("user", "pwd"), calcCredentialHash("userp", "wd"), "user and password must not mix")
 }
 
 // this function runs an number of heavyRequests using goroutines

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -306,10 +308,12 @@ func calcMapHash(m map[string]string) (uint32, error) {
 	}
 	return h.Sum32(), nil
 }
-func calcCredentialHash(user string, pwd string) (uint32, error) {
-	h := fnv.New32a()
-	_, err := h.Write([]byte(user + pwd))
-	return h.Sum32(), err
+
+// calcCredentialHash keeps the cached responses of a user away from the other users,
+// so it must not collide: the quoting separates user from pwd.
+func calcCredentialHash(user string, pwd string) string {
+	h := sha256.Sum256(fmt.Appendf(nil, "%q:%q", user, pwd))
+	return hex.EncodeToString(h[:])
 }
 
 // Function to read the request body and return it as a byte slice.
