@@ -143,6 +143,25 @@ func TestGetQuerySnippetGzipped(t *testing.T) {
 	}
 }
 
+// A small compressed body must not expand into a huge snippet in logs and error responses.
+func TestGetQuerySnippetIsLimited(t *testing.T) {
+	var gzipped bytes.Buffer
+	zw := gzip.NewWriter(&gzipped)
+	_, err := zw.Write(make([]byte, 10<<20))
+	assert.NoError(t, err)
+	zw.Close()
+	req, err := http.NewRequest("POST", "http://127.0.0.1:9090", &gzipped)
+	assert.NoError(t, err)
+	req.Header.Set("Content-Encoding", "gzip")
+	assert.Len(t, getQuerySnippet(req), maxQuerySnippetSize)
+
+	// a clickhouse block that claims 1GiB of decompressed data is not decompressed
+	block := "0123456789abcdef\x82\x0b\x00\x00\x00\x00\x00\x00\x40\x10\n"
+	req, err = http.NewRequest("POST", "http://127.0.0.1:9090?decompress=1", bytes.NewBufferString(block))
+	assert.NoError(t, err)
+	assert.Equal(t, block, getQuerySnippet(req))
+}
+
 func TestGetFullQueryGzipped(t *testing.T) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)

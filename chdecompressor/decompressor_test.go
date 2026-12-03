@@ -42,7 +42,7 @@ func TestRead(t *testing.T) {
 
 func testDecompress(t *testing.T, str, expected string) {
 	bb := bytes.NewBufferString(str)
-	r := NewReader(bb)
+	r := NewReader(bb, MaxBlockSize)
 	b, err := io.ReadAll(r)
 	if err != nil {
 		t.Fatalf("cannot decompress %q: %s", expected, err)
@@ -64,11 +64,28 @@ func TestReadNegative(t *testing.T) {
 	}
 	for _, v := range testCases {
 		bb := bytes.NewBufferString(v)
-		r := NewReader(bb)
+		r := NewReader(bb, MaxBlockSize)
 		b := make([]byte, 128)
 		_, err := r.Read(b)
 		if err == nil {
 			t.Fatalf("expected to get error for %q; got nil", v)
+		}
+	}
+}
+
+// Block sizes are set by the client: a few bytes must not make the reader allocate gigabytes.
+func TestReadRejectsBlockSizes(t *testing.T) {
+	const checksum = "0123456789abcdef"
+	testCases := map[string]string{
+		"compressed size below the header size": checksum + "\x82\x08\x00\x00\x00\x01\x00\x00\x00",
+		"compressed size above the max":         checksum + "\x82\xff\xff\xff\xff\x01\x00\x00\x00",
+		"decompressed size above the max":       checksum + "\x82\x0b\x00\x00\x00\xff\xff\xff\xff\x10\n",
+		"lz4 size above the lz4 ratio":          checksum + "\x82\x0b\x00\x00\x00\x00\x04\x00\x00\x10\n",
+		"zstd frame above the max":              checksum + "\x90\x12\x00\x00\x00\x01\x00\x00\x00(\xb5/\xfd\x60\x00\x10\x00\x00\x00",
+	}
+	for name, v := range testCases {
+		if _, err := io.ReadAll(NewReader(bytes.NewBufferString(v), 1024)); err == nil {
+			t.Fatalf("%s: expected to get error; got nil", name)
 		}
 	}
 }

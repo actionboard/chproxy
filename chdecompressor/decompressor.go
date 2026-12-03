@@ -9,19 +9,31 @@ import (
 	"github.com/pierrec/lz4/v4"
 )
 
+// MaxBlockSize is the largest block ClickHouse itself accepts (DBMS_MAX_COMPRESSED_SIZE).
+const MaxBlockSize = 1 << 30
+
+// headerSize is the size of the block header, which is counted in the compressed size.
+const headerSize = 9
+
 // Reader reads clickhouse compressed stream.
 // See https://github.com/yandex/ClickHouse/blob/ae8783aee3ef982b6eb7e1721dac4cb3ce73f0fe/dbms/src/IO/CompressedStream.h
 type Reader struct {
-	src     io.Reader
-	data    []byte
-	scratch []byte
+	src          io.Reader
+	data         []byte
+	scratch      []byte
+	maxBlockSize uint32
+	zstd         *zstd.Decoder
 }
 
 // NewReader returns new clickhouse compressed stream reader reading from src.
-func NewReader(src io.Reader) *Reader {
+//
+// Blocks larger than maxBlockSize, compressed or decompressed, are rejected:
+// the sizes are set by the client, so they must not be trusted for allocations.
+func NewReader(src io.Reader, maxBlockSize uint32) *Reader {
 	return &Reader{
-		src:     src,
-		scratch: make([]byte, 16),
+		src:          src,
+		scratch:      make([]byte, 16),
+		maxBlockSize: maxBlockSize,
 	}
 }
 
@@ -59,7 +71,6 @@ func (r *Reader) readNextBlock() error {
 	if err != nil {
 		return fmt.Errorf("cannot read compressed size: %w", err)
 	}
-	compressedSize -= 9 // minus header length
 
 	// Read decompressed size
 	decompressedSize, err := r.readUint32()
@@ -68,8 +79,8 @@ func (r *Reader) readNextBlock() error {
 	}
 
 	// Read compressed block
-	block := make([]byte, compressedSize)
-	if _, err = io.ReadFull(r.src, block); err != nil {
+	block, err := r.readBlock(compressedSize, decompressedSize)
+	if err != nil {
 		return fmt.Errorf("cannot read compressed block: %w", err)
 	}
 
@@ -81,22 +92,47 @@ func (r *Reader) readNextBlock() error {
 	return nil
 }
 
+// readBlock checks the sizes declared by the block header and reads the compressed block.
+func (r *Reader) readBlock(compressedSize, decompressedSize uint32) ([]byte, error) {
+	if compressedSize < headerSize || compressedSize-headerSize > r.maxBlockSize || decompressedSize > r.maxBlockSize {
+		return nil, fmt.Errorf("invalid sizes: compressed %d, decompressed %d, max block size %d",
+			compressedSize, decompressedSize, r.maxBlockSize)
+	}
+	compressedSize -= headerSize
+
+	// The block grows with the data received instead of being allocated upfront,
+	// since the stream may be shorter than declared.
+	block, err := io.ReadAll(io.LimitReader(r.src, int64(compressedSize)))
+	if err == nil && len(block) < int(compressedSize) {
+		err = io.ErrUnexpectedEOF
+	}
+	return block, err
+}
+
 func (r *Reader) decompressBlock(block []byte, compressionType byte, decompressedSize uint32) error {
 	var err error
-
-	r.data = make([]byte, decompressedSize)
-	var decoder, _ = zstd.NewReader(nil)
 
 	switch compressionType {
 	case noneType:
 		r.data = block
 	case lz4Type:
+		// lz4 cannot expand data more than 255 times.
+		if uint64(decompressedSize) > 255*uint64(len(block)) {
+			return fmt.Errorf("cannot decompress lz4 block: decompressed size %d is too big for %d compressed bytes",
+				decompressedSize, len(block))
+		}
+		r.data = make([]byte, decompressedSize)
 		if _, err := lz4.UncompressBlock(block, r.data); err != nil {
 			return fmt.Errorf("cannot decompress lz4 block: %w", err)
 		}
 	case zstdType:
-		r.data = r.data[:0] // Wipe the slice but keep allocated memory
-		r.data, err = decoder.DecodeAll(block, r.data)
+		if r.zstd == nil {
+			r.zstd, err = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(uint64(r.maxBlockSize)))
+			if err != nil {
+				return fmt.Errorf("cannot create zstd decoder: %w", err)
+			}
+		}
+		r.data, err = r.zstd.DecodeAll(block, nil)
 		if err != nil {
 			return fmt.Errorf("cannot decompress zstd block: %w", err)
 		}

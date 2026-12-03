@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -83,6 +84,10 @@ func hash(s string) uint32 {
 	return h.Sum32()
 }
 
+// maxQuerySnippetSize limits the size of the decompressed query snippet,
+// since a few compressed bytes may expand to megabytes in logs and error responses.
+const maxQuerySnippetSize = 64 << 10
+
 func getQuerySnippetFromBody(req *http.Request) string {
 	if req.Body == nil {
 		return ""
@@ -114,7 +119,7 @@ func getQuerySnippetFromBody(req *http.Request) string {
 		return data
 	}
 	bs := bytes.NewBufferString(data)
-	b, err := u.decompress(bs)
+	b, err := u.decompress(bs, maxQuerySnippetSize)
 	if err == nil {
 		return string(b)
 	}
@@ -166,7 +171,9 @@ func getFullQueryFromBody(req *http.Request) ([]byte, error) {
 		return data, nil
 	}
 	br := bytes.NewReader(data)
-	b, err := u.decompress(br)
+	// shortcut: the full query has no size limit, so a user with a cache can fill the memory
+	// with a huge or highly compressed body; add a max query size setting to cap it.
+	b, err := u.decompress(br, math.MaxInt64)
 	if err != nil {
 		return nil, fmt.Errorf("cannot uncompress query: %w", err)
 	}
@@ -259,24 +266,25 @@ func getDecompressor(req *http.Request) decompressor {
 }
 
 type decompressor interface {
-	decompress(r io.Reader) ([]byte, error)
+	// decompress returns up to maxSize bytes of the decompressed r.
+	decompress(r io.Reader, maxSize int64) ([]byte, error)
 }
 
 type gzipDecompressor struct{}
 
-func (dc gzipDecompressor) decompress(r io.Reader) ([]byte, error) {
+func (dc gzipDecompressor) decompress(r io.Reader, maxSize int64) ([]byte, error) {
 	gr, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, fmt.Errorf("cannot ungzip query: %w", err)
 	}
-	return io.ReadAll(gr)
+	return io.ReadAll(io.LimitReader(gr, maxSize))
 }
 
 type chDecompressor struct{}
 
-func (dc chDecompressor) decompress(r io.Reader) ([]byte, error) {
-	lr := chdecompressor.NewReader(r)
-	return io.ReadAll(lr)
+func (dc chDecompressor) decompress(r io.Reader, maxSize int64) ([]byte, error) {
+	lr := chdecompressor.NewReader(r, uint32(min(maxSize, chdecompressor.MaxBlockSize)))
+	return io.ReadAll(io.LimitReader(lr, maxSize))
 }
 
 func calcMapHash(m map[string]string) (uint32, error) {
